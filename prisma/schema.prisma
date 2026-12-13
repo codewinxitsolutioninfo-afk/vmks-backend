@@ -1,0 +1,425 @@
+// Vyasan Mukti Kendra — database schema (MySQL)
+// Run: npx prisma migrate dev --name init
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// SUPER_ADMIN = you (the SaaS owner, no centre).
+// Inside each centre: ADMIN > ACCOUNTANT (Accountant / Partner) > DOCTOR > COUNSELLOR = NURSE
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  ACCOUNTANT
+  DOCTOR
+  COUNSELLOR
+  NURSE
+}
+
+enum Plan {
+  TRIAL
+  BASIC
+  STANDARD
+  PREMIUM
+}
+
+/// One client of the SaaS: a de-addiction centre. Every other table carries centerId.
+model Center {
+  id        String    @id @default(cuid())
+  name      String
+  code      String    @unique @db.VarChar(8) // short prefix for reg nos, e.g. VMK
+  city      String?
+  address   String?   @db.Text
+  phone     String?
+  email     String?
+  regNo     String?
+  upiId     String?
+  plan      Plan      @default(TRIAL)
+  maxBeds   Int       @default(40)
+  maxStaff  Int       @default(10)
+  active    Boolean   @default(true)
+  paidUntil DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  users User[]
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum PatientStatus {
+  ADMITTED
+  OPD
+  DISCHARGED
+  RELAPSED
+  FOLLOW_UP
+}
+
+enum AdmissionType {
+  IPD
+  OPD
+}
+
+enum SessionType {
+  INDIVIDUAL
+  GROUP
+  FAMILY
+}
+
+enum SessionStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+  MISSED
+}
+
+enum PaymentMode {
+  CASH
+  UPI
+  CARD
+  BANK
+}
+
+enum InvoiceStatus {
+  PAID
+  PARTIAL
+  UNPAID
+}
+
+model User {
+  id           String   @id @default(cuid())
+  centerId     String? // null only for SUPER_ADMIN
+  center       Center?  @relation(fields: [centerId], references: [id])
+  name         String
+  email        String   @unique
+  phone        String?
+  passwordHash String
+  role         Role
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  assessments    Assessment[]
+  treatmentPlans TreatmentPlan[]      @relation("PlanDoctor")
+  sessions       CounsellingSession[]
+  dailyNotes     DailyNote[]
+  prescriptions  Prescription[]
+  auditLogs      AuditLog[]
+}
+
+model Patient {
+  id               String        @id @default(cuid())
+  centerId         String
+  regNo            String
+  name             String
+  dob              DateTime?
+  gender           Gender
+  address          String?       @db.Text
+  phone            String?
+  photoUrl         String?
+  aadhaarLast4     String?       @db.VarChar(4)
+  addictionType    String
+  addictionYears   Int?
+  substances       String?       @db.Text
+  medicalHistory   String?       @db.Text
+  allergies        String?
+  guardianName     String?
+  guardianRelation String?
+  guardianPhone    String?
+  status           PatientStatus @default(OPD)
+  soberSince       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  assessments    Assessment[]
+  admissions     Admission[]
+  treatmentPlans TreatmentPlan[]
+  sessions       CounsellingSession[]
+  dailyNotes     DailyNote[]
+  prescriptions  Prescription[]
+  invoices       Invoice[]
+  followUps      FollowUp[]
+  familyVisits   FamilyVisit[]
+  consents       Consent[]
+
+  @@unique([centerId, regNo])
+  @@index([name])
+  @@index([phone])
+  @@index([status])
+  @@index([centerId])
+}
+
+model Assessment {
+  id           String   @id @default(cuid())
+  centerId     String
+  patient      Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId    String
+  type         String // AUDIT, DAST-10, FTND, CIWA-Ar, COWS
+  score        Int
+  riskLevel    String // Low, Moderate, High, Severe
+  answers      Json?
+  notes        String?  @db.Text
+  assessedBy   User     @relation(fields: [assessedById], references: [id])
+  assessedById String
+  date         DateTime @default(now())
+
+  @@index([centerId])
+}
+
+model Ward {
+  id       String  @id @default(cuid())
+  centerId String
+  name     String
+  gender   Gender?
+  beds     Bed[]
+
+  @@index([centerId])
+}
+
+model Bed {
+  id         String      @id @default(cuid())
+  centerId   String
+  ward       Ward        @relation(fields: [wardId], references: [id])
+  wardId     String
+  number     String
+  occupied   Boolean     @default(false)
+  admissions Admission[]
+
+  @@unique([wardId, number])
+  @@index([centerId])
+}
+
+model Admission {
+  id            String        @id @default(cuid())
+  centerId      String
+  patient       Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId     String
+  bed           Bed?          @relation(fields: [bedId], references: [id])
+  bedId         String?
+  type          AdmissionType
+  admitDate     DateTime      @default(now())
+  expectedDays  Int?
+  dischargeDate DateTime?
+  dischargeNote String?       @db.Text
+  reason        String?       @db.Text
+
+  @@index([centerId])
+}
+
+model TreatmentPlan {
+  id          String    @id @default(cuid())
+  centerId    String
+  patient     Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId   String
+  doctor      User      @relation("PlanDoctor", fields: [doctorId], references: [id])
+  doctorId    String
+  goals       String    @db.Text
+  therapyType String // CBT, MET, 12-step, Yoga, Occupational therapy
+  phase       String // Detox, Rehabilitation, Aftercare
+  startDate   DateTime
+  endDate     DateTime?
+  progress    Int       @default(0)
+
+  @@index([centerId])
+}
+
+model CounsellingSession {
+  id           String        @id @default(cuid())
+  centerId     String
+  patient      Patient?      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId    String? // null for group sessions
+  counsellor   User          @relation(fields: [counsellorId], references: [id])
+  counsellorId String
+  type         SessionType
+  title        String?
+  startsAt     DateTime
+  durationMin  Int           @default(45)
+  notes        String?       @db.Text
+  status       SessionStatus @default(SCHEDULED)
+
+  @@index([centerId])
+}
+
+model DailyNote {
+  id         String   @id @default(cuid())
+  centerId   String
+  patient    Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId  String
+  nurse      User     @relation(fields: [nurseId], references: [id])
+  nurseId    String
+  date       DateTime @default(now())
+  bpSys      Int?
+  bpDia      Int?
+  pulse      Int?
+  tempF      Decimal? @db.Decimal(4, 1)
+  weightKg   Decimal? @db.Decimal(5, 1)
+  sleepHrs   Decimal? @db.Decimal(3, 1)
+  mood       Int? // 1-5
+  craving    Int? // 0-10
+  withdrawal String?
+  note       String?  @db.Text
+
+  @@index([centerId])
+}
+
+model Medicine {
+  id            String          @id @default(cuid())
+  centerId      String
+  name          String
+  form          String // Tablet, Syrup, Injection
+  strength      String?
+  unit          String          @default("tab")
+  reorderAt     Int             @default(20)
+  stock         MedicineStock[]
+  prescriptions Prescription[]
+
+  @@index([centerId])
+}
+
+model MedicineStock {
+  id         String   @id @default(cuid())
+  centerId   String
+  medicine   Medicine @relation(fields: [medicineId], references: [id])
+  medicineId String
+  batchNo    String
+  quantity   Int
+  expiry     DateTime
+  receivedAt DateTime @default(now())
+
+  @@index([centerId])
+}
+
+model Prescription {
+  id         String      @id @default(cuid())
+  centerId   String
+  patient    Patient     @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId  String
+  medicine   Medicine    @relation(fields: [medicineId], references: [id])
+  medicineId String
+  doctor     User        @relation(fields: [doctorId], references: [id])
+  doctorId   String
+  dose       String // e.g. 1-0-1
+  days       Int
+  startDate  DateTime    @default(now())
+  active     Boolean     @default(true)
+  doses      DoseGiven[]
+
+  @@index([centerId])
+}
+
+model DoseGiven {
+  id             String       @id @default(cuid())
+  centerId       String
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  prescriptionId String
+  givenAt        DateTime     @default(now())
+  givenById      String
+  slot           String // Morning, Afternoon, Night
+
+  @@index([centerId])
+}
+
+model Invoice {
+  id        String        @id @default(cuid())
+  centerId  String
+  number    String
+  patient   Patient       @relation(fields: [patientId], references: [id])
+  patientId String
+  items     Json // [{label, qty, rate}]
+  total     Decimal       @db.Decimal(10, 2)
+  discount  Decimal       @default(0) @db.Decimal(10, 2)
+  status    InvoiceStatus @default(UNPAID)
+  dueDate   DateTime?
+  createdAt DateTime      @default(now())
+  payments  Payment[]
+
+  @@unique([centerId, number])
+  @@index([centerId])
+}
+
+model Payment {
+  id         String      @id @default(cuid())
+  centerId   String
+  invoice    Invoice     @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoiceId  String
+  amount     Decimal     @db.Decimal(10, 2)
+  mode       PaymentMode
+  razorpayId String?
+  reference  String?
+  paidAt     DateTime    @default(now())
+
+  @@index([centerId])
+}
+
+model FollowUp {
+  id        String    @id @default(cuid())
+  centerId  String
+  patient   Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId String
+  dueDate   DateTime
+  doneDate  DateTime?
+  mode      String // Call, Visit
+  outcome   String?   @db.Text
+  relapse   Boolean   @default(false)
+
+  @@index([centerId])
+}
+
+model FamilyVisit {
+  id        String   @id @default(cuid())
+  centerId  String
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId String
+  visitor   String
+  relation  String
+  phone     String?
+  visitAt   DateTime
+  notes     String?  @db.Text
+
+  @@index([centerId])
+}
+
+model Consent {
+  id         String   @id @default(cuid())
+  centerId   String
+  patient    Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId  String
+  title      String
+  fileUrl    String
+  signedDate DateTime
+
+  @@index([centerId])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  centerId  String?
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String
+  action    String // CREATE, UPDATE, DELETE, VIEW, LOGIN
+  entity    String
+  entityId  String?
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([centerId, createdAt])
+}
+
+model Setting {
+  centerId String
+  key      String
+  value    String @db.Text
+
+  @@id([centerId, key])
+}
