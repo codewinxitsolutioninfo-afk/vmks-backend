@@ -11,12 +11,25 @@ import { patientCreate, patientUpdate } from "./patients.schema.js";
 
 const r = Router();
 
+// Don't use Prisma's `contains` / `startsWith` in this app. They become LIKE CONCAT(?, '%'), and the Hostinger database
+// refuses that with error 1267 (illegal mix of collations). A LIKE with one plain value works.
+
+/** Ids of this centre's patients whose name, reg no or phone contains the text. Raw SQL, so it filters by centre itself. */
+async function searchPatientIds(q: string) {
+  const like = (s: string) => `%${s.replace(/[\\%_]/g, "\\$&")}%`;
+  const text = like(q);
+  const rows = await prismaBase.$queryRaw<{ id: string }[]>`
+    SELECT id FROM Patient WHERE centerId = ${currentCenterId()}
+      AND (name LIKE ${text} OR regNo LIKE ${text} OR phone LIKE ${like(q.replace(/\s/g, ""))})`;
+  return rows.map((p) => p.id);
+}
+
 // GET /api/patients?q=&status=ADMITTED&page=1
 r.get("/", permit("patients", "view"), async (req, res) => {
   const { q, status, page, pageSize } = listQuery.parse(req.query);
   const where = {
     ...(status ? { status: status as never } : {}),
-    ...(q ? { OR: [{ name: { contains: q } }, { regNo: { contains: q } }, { phone: { contains: q.replace(/\s/g, "") } }] } : {}),
+    ...(q ? { id: { in: await searchPatientIds(q) } } : {}),
   };
   const [items, total] = await Promise.all([
     prisma.patient.findMany({ where, orderBy: { createdAt: "desc" }, ...paging(page, pageSize) }),
@@ -59,8 +72,8 @@ async function nextRegNo() {
   const { code } = await prismaBase.center.findUniqueOrThrow({ where: { id: currentCenterId() }, select: { code: true } });
   const prefix = `${code}-${new Date().getFullYear()}-`;
   // Highest number so far, not a count: after a patient is deleted, a count would give a number that is already used
-  const used = await prisma.patient.findMany({ where: { regNo: { startsWith: prefix } }, select: { regNo: true } });
-  const last = used.reduce((max, p) => Math.max(max, Number(p.regNo.slice(prefix.length)) || 0), 0);
+  const all = await prisma.patient.findMany({ select: { regNo: true } });
+  const last = all.filter((p) => p.regNo.startsWith(prefix)).reduce((max, p) => Math.max(max, Number(p.regNo.slice(prefix.length)) || 0), 0);
   return prefix + String(last + 1).padStart(3, "0");
 }
 
