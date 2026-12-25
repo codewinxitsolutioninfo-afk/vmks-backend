@@ -10,6 +10,7 @@ export const prismaBase = new PrismaClient({ adapter: new PrismaMariaDb(env.DATA
 const TENANT_MODELS = new Set([
   "User", "Patient", "Assessment", "Ward", "Bed", "Admission", "TreatmentPlan", "CounsellingSession", "DailyNote",
   "Medicine", "MedicineStock", "Prescription", "DoseGiven", "Invoice", "Payment", "FollowUp", "FamilyVisit", "Consent", "Setting",
+  "PatientFile", "PatientIdentity",
 ]);
 
 type AnyArgs = Record<string, unknown> & { where?: object; data?: unknown; create?: object };

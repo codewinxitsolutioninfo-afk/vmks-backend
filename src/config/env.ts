@@ -7,6 +7,8 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
   FRONTEND_URL: z.string().default("http://localhost:3000"),
+  // Encrypts Aadhaar numbers. If empty, JWT_SECRET is used. Never change it later, or saved numbers can't be read.
+  AADHAAR_KEY: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(32).optional()),
   COOKIE_DOMAIN: z.string().optional(),
   // "lax" when frontend and backend share one domain (app.x.com + api.x.com); "none" when they are on different domains (e.g. *.vercel.app)
   COOKIE_SAMESITE: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["lax", "none", "strict"]).optional()),

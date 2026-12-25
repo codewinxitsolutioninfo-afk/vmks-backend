@@ -151,6 +151,8 @@ model Patient {
   followUps      FollowUp[]
   familyVisits   FamilyVisit[]
   consents       Consent[]
+  files          PatientFile[]
+  identity       PatientIdentity?
 
   @@unique([centerId, regNo])
   @@index([name])
@@ -397,6 +399,33 @@ model Consent {
   title      String
   fileUrl    String
   signedDate DateTime
+
+  @@index([centerId])
+}
+
+/// Photos and signed consent forms. Kept in the database, so they survive a redeploy and are in the database backup.
+model PatientFile {
+  id        String   @id @default(cuid())
+  centerId  String
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId String
+  kind      String   @db.VarChar(16) // PHOTO, CONSENT
+  mime      String   @db.VarChar(64)
+  size      Int
+  data      Bytes    @db.MediumBlob
+  createdAt DateTime @default(now())
+
+  @@index([centerId])
+  @@index([patientId])
+}
+
+/// Full Aadhaar number, encrypted. Separate from Patient so that normal patient queries can never return it.
+model PatientIdentity {
+  patient    Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId  String   @id
+  centerId   String
+  aadhaarEnc String   @db.VarChar(255)
+  updatedAt  DateTime @updatedAt
 
   @@index([centerId])
 }

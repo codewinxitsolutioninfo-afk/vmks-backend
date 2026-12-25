@@ -84,6 +84,14 @@ After Vercel gives you the frontend address (e.g. `https://vyasan-mukti.vercel.a
    Two addresses? Separate with a comma: `https://vyasan-mukti.vercel.app,https://app.yourdomain.com`
 3. Save and **Redeploy / Restart** the app.
 
+## Updating to a newer version
+
+Redeploy the app in hPanel. New database tables (patient photos, consent forms, Aadhaar numbers) are created by
+themselves when the server starts, so there is nothing to import in phpMyAdmin.
+
+**Never change `JWT_SECRET` after you start saving Aadhaar numbers**: it also encrypts them, and the old numbers
+could not be read any more. If you ever need to change it, first add `AADHAAR_KEY` with the *old* `JWT_SECRET` value.
+
 ## Demo logins (change these passwords after you log in!)
 
 | Role | Email | Password |

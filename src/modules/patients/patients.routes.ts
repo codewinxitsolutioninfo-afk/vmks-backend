@@ -5,6 +5,8 @@ import { permit } from "../../middleware/auth.js";
 import { can } from "../../lib/permissions.js";
 import { audit } from "../../lib/audit.js";
 import { listQuery, paging, param } from "../../lib/http.js";
+import { decryptAadhaar, encryptAadhaar } from "../../lib/aadhaar.js";
+import files from "./patient-files.routes.js";
 import { patientCreate, patientUpdate } from "./patients.schema.js";
 
 const r = Router();
@@ -52,22 +54,54 @@ r.get("/:id", permit("patients", "view"), async (req, res) => {
   });
 });
 
-r.post("/", permit("patients", "edit"), async (req, res) => {
-  const data = patientCreate.parse(req.body);
-  // Registration number per centre: <CENTRE CODE>-<YEAR>-<NUMBER>, e.g. VMK-2026-001
+/** Next registration number of the centre: <CENTRE CODE>-<YEAR>-<NUMBER>, e.g. VMK-2026-001 */
+async function nextRegNo() {
   const { code } = await prismaBase.center.findUniqueOrThrow({ where: { id: currentCenterId() }, select: { code: true } });
-  const year = new Date().getFullYear();
-  const count = await prisma.patient.count({ where: { regNo: { startsWith: `${code}-${year}-` } } });
-  const patient = await prisma.patient.create({ data: { ...tenant(), ...data, regNo: `${code}-${year}-${String(count + 1).padStart(3, "0")}` } as never });
+  const prefix = `${code}-${new Date().getFullYear()}-`;
+  // Highest number so far, not a count: after a patient is deleted, a count would give a number that is already used
+  const used = await prisma.patient.findMany({ where: { regNo: { startsWith: prefix } }, select: { regNo: true } });
+  const last = used.reduce((max, p) => Math.max(max, Number(p.regNo.slice(prefix.length)) || 0), 0);
+  return prefix + String(last + 1).padStart(3, "0");
+}
+
+const saveAadhaar = (patientId: string, aadhaar: string) => {
+  const aadhaarEnc = encryptAadhaar(aadhaar);
+  return prisma.patientIdentity.upsert({ where: { patientId }, update: { aadhaarEnc }, create: { ...tenant(), patientId, aadhaarEnc } });
+};
+
+r.post("/", permit("patients", "edit"), async (req, res) => {
+  const { aadhaar, ...data } = patientCreate.parse(req.body);
+  if (aadhaar) data.aadhaarLast4 = aadhaar.slice(-4);
+  let patient;
+  for (let attempt = 1; !patient; attempt++) {
+    try {
+      patient = await prisma.patient.create({ data: { ...tenant(), ...data, regNo: await nextRegNo() } });
+    } catch (e) {
+      // Two people registering at the same moment get the same number: take the next one
+      if ((e as { code?: string }).code !== "P2002" || attempt >= 10) throw e;
+    }
+  }
+  // The patient is already saved here, so report a problem with the number instead of failing (a retry would add a duplicate)
+  let aadhaarSaved = false;
+  if (aadhaar) await saveAadhaar(patient.id, aadhaar).then(() => { aadhaarSaved = true; }, (e) => console.error("Aadhaar not saved", e?.code ?? e?.name));
   await audit(req.user!.id, "CREATE", "Patient", patient.id);
-  res.status(201).json(patient);
+  res.status(201).json({ ...patient, aadhaarSaved });
 });
 
 r.patch("/:id", permit("patients", "edit"), async (req, res) => {
-  const data = patientUpdate.parse(req.body);
+  const { aadhaar, ...data } = patientUpdate.parse(req.body);
+  if (aadhaar) data.aadhaarLast4 = aadhaar.slice(-4);
   const patient = await prisma.patient.update({ where: { id: param(req, "id") }, data });
-  await audit(req.user!.id, "UPDATE", "Patient", patient.id, Object.keys(data));
+  if (aadhaar) await saveAadhaar(patient.id, aadhaar);
+  await audit(req.user!.id, "UPDATE", "Patient", patient.id, Object.keys(aadhaar ? { ...data, aadhaar } : data));
   res.json(patient);
+});
+
+// GET /api/patients/:id/aadhaar — the full number. Admin only, and every view is written to the audit log.
+r.get("/:id/aadhaar", permit("patients", "full"), async (req, res) => {
+  const row = await prisma.patientIdentity.findUniqueOrThrow({ where: { patientId: param(req, "id") } });
+  await audit(req.user!.id, "VIEW", "PatientAadhaar", row.patientId);
+  res.set("Cache-Control", "no-store").json({ aadhaar: decryptAadhaar(row.aadhaarEnc) });
 });
 
 r.delete("/:id", permit("patients", "full"), async (req, res) => {
@@ -75,5 +109,7 @@ r.delete("/:id", permit("patients", "full"), async (req, res) => {
   await audit(req.user!.id, "DELETE", "Patient", param(req, "id"));
   res.json({ ok: true });
 });
+
+r.use("/:id/files", files);
 
 export default r;
